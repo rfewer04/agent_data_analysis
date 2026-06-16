@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Data Analysis</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="sidebar-header">
+    <div class="logo">
+      <span class="logo-icon">&#9749;</span>
+      <div>
+        <div class="logo-name">Agent Data Analysis</div>
+        <div class="logo-sub">Powered by Claude AI</div>
+      </div>
+    </div>
+  </div>
+
+  <nav class="sidebar-nav">
+    <button class="nav-btn active" id="btn-new" onclick="showUpload()">
+      <span class="nav-icon">+</span> New Analysis
+    </button>
+  </nav>
+
+  <div class="reports-section">
+    <div class="reports-label">Saved Reports</div>
+    <div id="reports-list" class="reports-list">
+      <div class="reports-empty">No reports yet.</div>
+    </div>
+  </div>
+</aside>
+
+<main class="main">
+
+  <!-- STATE 1: Upload -->
+  <section id="state-upload" class="state active">
+    <div class="upload-container">
+      <div id="drop-zone" class="drop-zone" onclick="document.getElementById('file-input').click()">
+        <div class="drop-icon">&#8679;</div>
+        <div class="drop-title">Upload a data file</div>
+        <div class="drop-sub">CSV or Excel (.xlsx, .xls) &nbsp;·&nbsp; Drag &amp; drop or click to browse</div>
+        <input type="file" id="file-input" accept=".csv,.xlsx,.xls" style="display:none">
+      </div>
+      <div id="upload-error" class="upload-error" style="display:none"></div>
+    </div>
+  </section>
+
+  <!-- STATE 2: Chat -->
+  <section id="state-chat" class="state">
+    <div class="chat-header">
+      <div class="file-badge" id="file-badge"></div>
+      <button class="btn-ghost" onclick="showUpload()">&#8592; New Analysis</button>
+    </div>
+    <div class="chat-messages" id="chat-messages"></div>
+    <div class="chat-input-row">
+      <textarea id="chat-input" class="chat-input" placeholder="Type your response…" rows="1"></textarea>
+      <button class="btn-send" id="btn-send" onclick="sendMessage()">Send</button>
+    </div>
+  </section>
+
+  <!-- STATE 3: Report -->
+  <section id="state-report" class="state">
+    <div class="report-toolbar">
+      <button class="btn-ghost" onclick="showUpload()">&#8592; New Analysis</button>
+      <div class="report-toolbar-right">
+        <button class="btn-secondary" id="btn-save" onclick="saveReport()">Save Report</button>
+        <button class="btn-primary" onclick="downloadPDF()">&#8659; Download PDF</button>
+      </div>
+    </div>
+    <div class="report-content" id="report-content"></div>
+  </section>
+
+</main>
+
+<div id="toast" class="toast" style="display:none"></div>
+
+<script src="/static/script.js"></script>
+</body>
+</html>
