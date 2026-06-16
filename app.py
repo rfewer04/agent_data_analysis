@@ -13,11 +13,17 @@ load_dotenv()
 app = Flask(__name__)
 
 BASE_DIR = Path(__file__).parent
-RESOURCES_DIR = BASE_DIR / "resources"
-OUTPUT_DIR = BASE_DIR / "output"
 
-RESOURCES_DIR.mkdir(exist_ok=True)
-OUTPUT_DIR.mkdir(exist_ok=True)
+# Vercel has a read-only filesystem except for /tmp
+if os.environ.get("VERCEL"):
+    RESOURCES_DIR = Path("/tmp/resources")
+    OUTPUT_DIR = Path("/tmp/output")
+else:
+    RESOURCES_DIR = BASE_DIR / "resources"
+    OUTPUT_DIR = BASE_DIR / "output"
+
+RESOURCES_DIR.mkdir(exist_ok=True, parents=True)
+OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
 
 client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
