@@ -30,39 +30,46 @@ function showUpload() {
   document.getElementById("upload-error").style.display = "none";
 }
 
-/* ── Reports sidebar (localStorage) ── */
-const STORAGE_KEY = "agent_da_reports";
-
-function getSavedReports() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); }
-  catch (_) { return []; }
-}
-
-function loadReportsList() {
-  const reports = getSavedReports();
+/* ── Reports sidebar (Supabase-backed API) ── */
+async function loadReportsList() {
   const list = document.getElementById("reports-list");
+  try {
+    const res = await fetch("/reports");
+    const data = await res.json();
+    const reports = data.reports || [];
 
-  if (reports.length === 0) {
-    list.innerHTML = '<div class="reports-empty">No reports yet.</div>';
-    return;
+    if (reports.length === 0) {
+      list.innerHTML = '<div class="reports-empty">No reports yet.</div>';
+      return;
+    }
+
+    list.innerHTML = reports.map(r => {
+      const date = new Date(r.created_at).toLocaleString(undefined, {
+        month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit"
+      });
+      return `
+        <div class="report-item" onclick="openSavedReport('${r.id}')">
+          <div class="report-item-name">${r.label || r.filename || "Report"}</div>
+          <div class="report-item-meta">${date}</div>
+        </div>`;
+    }).join("");
+  } catch (e) {
+    list.innerHTML = '<div class="reports-empty">Could not load reports.</div>';
   }
-
-  list.innerHTML = reports.map((r, i) => `
-    <div class="report-item" onclick="openSavedReport(${i})">
-      <div class="report-item-name">${r.label}</div>
-      <div class="report-item-meta">${r.date}</div>
-    </div>
-  `).join("");
 }
 
-function openSavedReport(index) {
-  const reports = getSavedReports();
-  const report = reports[index];
-  if (!report) { showToast("Report not found."); return; }
+async function openSavedReport(id) {
+  try {
+    const res = await fetch(`/reports/${id}`);
+    const data = await res.json();
+    if (!res.ok || !data.html_content) { showToast("Report not found."); return; }
 
-  document.getElementById("report-content").innerHTML = report.html;
-  document.getElementById("btn-save").disabled = true;
-  setStateActive("state-report");
+    document.getElementById("report-content").innerHTML = data.html_content;
+    document.getElementById("btn-save").disabled = true;
+    setStateActive("state-report");
+  } catch (e) {
+    showToast("Failed to open report.");
+  }
 }
 
 /* ── File Upload ── */
@@ -284,25 +291,39 @@ function downloadPDF() {
   window.print();
 }
 
-function saveReport() {
+async function saveReport() {
   if (reportSaved) { showToast("Already saved."); return; }
 
-  const content = document.getElementById("report-content").innerHTML;
-  const label = (currentFilename || "report").replace(/\.[^.]+$/, "");
-  const date = new Date().toLocaleString();
+  const btn = document.getElementById("btn-save");
+  btn.disabled = true;
+  btn.textContent = "Saving…";
 
-  const reports = getSavedReports();
-  reports.unshift({ label, date, html: content });
-  if (reports.length > 20) reports.pop(); // cap at 20 saved reports
+  const content = document.getElementById("report-content").innerHTML;
 
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(reports));
-    reportSaved = true;
-    document.getElementById("btn-save").disabled = true;
-    showToast("Report saved.");
-    loadReportsList();
+    const res = await fetch("/save-report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        html_content: content,
+        source_filename: currentFilename || "report",
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      reportSaved = true;
+      btn.textContent = "Saved";
+      showToast("Report saved.");
+      loadReportsList();
+    } else {
+      btn.disabled = false;
+      btn.textContent = "Save Report";
+      showToast("Save failed: " + (data.error || "unknown error"));
+    }
   } catch (e) {
-    showToast("Could not save — browser storage may be full.");
+    btn.disabled = false;
+    btn.textContent = "Save Report";
+    showToast("Network error while saving.");
   }
 }
 

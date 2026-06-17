@@ -1,3 +1,4 @@
+import io
 import os
 import json
 import datetime
@@ -16,18 +17,23 @@ BASE_DIR = Path(__file__).parent
 
 # Vercel has a read-only filesystem except for /tmp
 if os.environ.get("VERCEL"):
-    RESOURCES_DIR = Path("/tmp/resources")
     OUTPUT_DIR = Path("/tmp/output")
 else:
-    RESOURCES_DIR = BASE_DIR / "resources"
     OUTPUT_DIR = BASE_DIR / "output"
 
-RESOURCES_DIR.mkdir(exist_ok=True, parents=True)
 OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
 
-client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+ai_client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
-SYSTEM_PROMPT = """You are an expert data analyst. Your job is to analyze uploaded datasets and produce clear, actionable business reports.
+# Supabase — optional, falls back to local file storage when not configured
+supabase_client = None
+_supabase_url = os.environ.get("SUPABASE_URL")
+_supabase_key = os.environ.get("SUPABASE_ANON_KEY")
+if _supabase_url and _supabase_key:
+    from supabase import create_client
+    supabase_client = create_client(_supabase_url, _supabase_key)
+
+SYSTEM_PROMPT = """You are an expert data analyst. Your job is to analyze uploaded datasets and produce clear, actionable reports.
 
 When a user first shares their data:
 1. Briefly describe what you see in the data (1–2 sentences: what kind of data, how many rows, key columns).
@@ -86,54 +92,11 @@ def build_data_summary(df: pd.DataFrame, filename: str) -> dict:
             parsed = pd.to_datetime(df[col], errors="coerce")
             valid = parsed.dropna()
             if len(valid) > 0:
-                summary[f"{col}_date_range"] = {
-                    "min": str(valid.min()),
-                    "max": str(valid.max()),
-                }
+                summary[f"{col}_date_range"] = {"min": str(valid.min()), "max": str(valid.max())}
         except Exception:
             pass
 
     return summary
-
-
-def load_file(filepath: Path) -> pd.DataFrame:
-    suffix = filepath.suffix.lower()
-    if suffix in (".xlsx", ".xls"):
-        return pd.read_excel(filepath)
-    elif suffix == ".csv":
-        return pd.read_csv(filepath)
-    else:
-        raise ValueError(f"Unsupported file type: {suffix}")
-
-
-def render_report_html(markdown_content: str, source_filename: str, generated_at: str) -> str:
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>Analysis Report — {source_filename}</title>
-<style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 900px; margin: 40px auto; padding: 0 24px; color: #1a1a1a; line-height: 1.6; }}
-  h1 {{ font-size: 1.8rem; border-bottom: 2px solid #2d5a27; padding-bottom: 8px; }}
-  h2 {{ font-size: 1.3rem; color: #2d5a27; margin-top: 2rem; border-bottom: 1px solid #e0e0e0; padding-bottom: 4px; }}
-  h3 {{ font-size: 1.1rem; }}
-  table {{ border-collapse: collapse; width: 100%; margin: 1rem 0; }}
-  th {{ background: #2d5a27; color: white; padding: 8px 12px; text-align: left; }}
-  td {{ padding: 7px 12px; border-bottom: 1px solid #e8e8e8; }}
-  tr:nth-child(even) {{ background: #f9f9f9; }}
-  .meta {{ color: #666; font-size: 0.85rem; margin-bottom: 2rem; }}
-  @media print {{
-    body {{ margin: 0; padding: 16px; }}
-    h2 {{ page-break-before: auto; }}
-    table {{ page-break-inside: avoid; }}
-  }}
-</style>
-</head>
-<body>
-<div class="meta">Source: {source_filename} &nbsp;|&nbsp; Generated: {generated_at}</div>
-{markdown_content}
-</body>
-</html>"""
 
 
 @app.route("/")
@@ -155,7 +118,6 @@ def upload():
     file_bytes = f.read()
 
     try:
-        import io
         if suffix in (".xlsx", ".xls"):
             df = pd.read_excel(io.BytesIO(file_bytes))
         elif suffix == ".csv":
@@ -165,8 +127,7 @@ def upload():
     except Exception as e:
         return jsonify({"error": f"Could not parse file: {e}"}), 422
 
-    summary = build_data_summary(df, filename)
-    return jsonify({"summary": summary})
+    return jsonify({"summary": build_data_summary(df, filename)})
 
 
 @app.route("/chat", methods=["POST"])
@@ -180,7 +141,7 @@ def chat():
 
     if stream_mode:
         def generate():
-            with client.messages.stream(
+            with ai_client.messages.stream(
                 model="claude-sonnet-4-6",
                 max_tokens=4096,
                 system=SYSTEM_PROMPT,
@@ -193,7 +154,7 @@ def chat():
         return Response(stream_with_context(generate()), mimetype="text/event-stream",
                         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    response = client.messages.create(
+    response = ai_client.messages.create(
         model="claude-sonnet-4-6",
         max_tokens=4096,
         system=SYSTEM_PROMPT,
@@ -204,8 +165,6 @@ def chat():
 
 @app.route("/save-report", methods=["POST"])
 def save_report():
-    # Reports are saved in the browser via localStorage on Vercel.
-    # This endpoint is kept for local-server compatibility.
     body = request.get_json(force=True)
     html_content = body.get("html_content", "")
     source_filename = body.get("source_filename", "unknown")
@@ -213,37 +172,79 @@ def save_report():
     if not html_content:
         return jsonify({"error": "No content provided"}), 400
 
+    label = Path(source_filename).stem
+    created_at = datetime.datetime.utcnow().isoformat()
+
+    if supabase_client:
+        try:
+            result = supabase_client.table("reports").insert({
+                "filename": source_filename,
+                "label": label,
+                "html_content": html_content,
+            }).execute()
+            row = result.data[0]
+            return jsonify({"id": row["id"], "label": label, "created_at": row["created_at"]})
+        except Exception as e:
+            return jsonify({"error": f"Supabase error: {e}"}), 500
+
+    # Local fallback
     try:
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        stem = Path(source_filename).stem.replace(" ", "_")
-        report_filename = f"report_{stem}_{ts}.html"
-        report_path = OUTPUT_DIR / report_filename
+        stem = label.replace(" ", "_")
+        report_path = OUTPUT_DIR / f"report_{stem}_{ts}.html"
         report_path.write_text(html_content, encoding="utf-8")
-        return jsonify({"filename": report_filename})
-    except Exception:
-        return jsonify({"filename": f"report_{source_filename}"}), 200
+        return jsonify({"id": report_path.name, "label": label, "created_at": created_at})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 
 @app.route("/reports")
 def list_reports():
+    if supabase_client:
+        try:
+            result = supabase_client.table("reports") \
+                .select("id, filename, label, created_at") \
+                .order("created_at", desc=True) \
+                .execute()
+            return jsonify({"reports": result.data})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
+    # Local fallback
     try:
-        reports = sorted(OUTPUT_DIR.glob("*.html"), key=lambda p: p.stat().st_mtime, reverse=True)
+        files = sorted(OUTPUT_DIR.glob("*.html"), key=lambda p: p.stat().st_mtime, reverse=True)
         result = []
-        for p in reports:
+        for p in files:
             mtime = datetime.datetime.fromtimestamp(p.stat().st_mtime)
             result.append({
-                "filename": p.name,
-                "modified": mtime.strftime("%b %d, %Y %H:%M"),
-                "size_kb": round(p.stat().st_size / 1024, 1),
+                "id": p.name,
+                "label": p.stem.replace("report_", "").replace("_", " "),
+                "created_at": mtime.isoformat(),
             })
         return jsonify({"reports": result})
     except Exception:
         return jsonify({"reports": []})
 
 
-@app.route("/reports/<path:filename>")
-def get_report(filename):
-    return send_from_directory(OUTPUT_DIR, filename)
+@app.route("/reports/<report_id>")
+def get_report(report_id):
+    if supabase_client:
+        try:
+            result = supabase_client.table("reports") \
+                .select("html_content") \
+                .eq("id", report_id) \
+                .single() \
+                .execute()
+            return jsonify({"html_content": result.data["html_content"]})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 404
+
+    # Local fallback
+    try:
+        report_path = OUTPUT_DIR / report_id
+        return jsonify({"html_content": report_path.read_text(encoding="utf-8")})
+    except Exception:
+        return jsonify({"error": "Report not found"}), 404
 
 
 if __name__ == "__main__":
