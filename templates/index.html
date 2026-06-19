@@ -6,6 +6,7 @@
   <title>Agent Data Analysis</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
 
@@ -21,13 +22,16 @@
   </div>
 
   <nav class="sidebar-nav">
-    <button class="nav-btn active" id="btn-new" onclick="showUpload()">
+    <button class="nav-btn" id="btn-new" onclick="showUpload()">
       <span class="nav-icon">+</span> New Analysis
+    </button>
+    <button class="nav-btn" id="btn-history" onclick="showHistory()">
+      <span class="nav-icon">&#9776;</span> History
     </button>
   </nav>
 
   <div class="reports-section">
-    <div class="reports-label">Saved Reports</div>
+    <div class="reports-label">Recent Reports</div>
     <div id="reports-list" class="reports-list">
       <div class="reports-empty">No reports yet.</div>
     </div>
@@ -72,6 +76,25 @@
       </div>
     </div>
     <div class="report-content" id="report-content"></div>
+  </section>
+
+  <!-- STATE 4: History -->
+  <section id="state-history" class="state">
+    <div class="history-toolbar">
+      <h2 class="history-title">Report History</h2>
+      <button class="btn-ghost" onclick="showUpload()">&#8592; New Analysis</button>
+    </div>
+    <div class="history-filters">
+      <input type="text" id="history-search" class="history-search" placeholder="Search by filename…" oninput="filterHistory()">
+      <div class="history-date-filters">
+        <label class="date-label">From</label>
+        <input type="date" id="history-from" class="date-input" onchange="filterHistory()">
+        <label class="date-label">To</label>
+        <input type="date" id="history-to" class="date-input" onchange="filterHistory()">
+        <button class="btn-ghost" onclick="clearHistoryFilters()">Clear</button>
+      </div>
+    </div>
+    <div id="history-grid" class="history-grid"></div>
   </section>
 
 </main>

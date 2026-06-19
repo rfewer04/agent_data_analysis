@@ -4,6 +4,7 @@ let currentFilename = null;
 let conversationMessages = [];
 let reportMarkdown = "";
 let reportSaved = false;
+let allHistoryReports = [];
 
 /* ── Utilities ── */
 function showToast(msg, duration = 3000) {
@@ -15,7 +16,10 @@ function showToast(msg, duration = 3000) {
 
 function setStateActive(id) {
   document.querySelectorAll(".state").forEach(s => s.classList.remove("active"));
+  document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
   document.getElementById(id).classList.add("active");
+  const navMap = { "state-upload": "btn-new", "state-history": "btn-history" };
+  if (navMap[id]) document.getElementById(navMap[id]).classList.add("active");
 }
 
 function showUpload() {
@@ -28,15 +32,16 @@ function showUpload() {
   document.getElementById("chat-messages").innerHTML = "";
   document.getElementById("chat-input").value = "";
   document.getElementById("upload-error").style.display = "none";
+  document.getElementById("drop-zone").querySelector(".drop-title").textContent = "Upload a data file";
 }
 
-/* ── Reports sidebar (Supabase-backed API) ── */
+/* ── Reports sidebar (recent, from Supabase) ── */
 async function loadReportsList() {
   const list = document.getElementById("reports-list");
   try {
     const res = await fetch("/reports");
     const data = await res.json();
-    const reports = data.reports || [];
+    const reports = (data.reports || []).slice(0, 6); // show only 6 most recent in sidebar
 
     if (reports.length === 0) {
       list.innerHTML = '<div class="reports-empty">No reports yet.</div>';
@@ -44,8 +49,8 @@ async function loadReportsList() {
     }
 
     list.innerHTML = reports.map(r => {
-      const date = new Date(r.created_at).toLocaleString(undefined, {
-        month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit"
+      const date = new Date(r.created_at).toLocaleDateString(undefined, {
+        month: "short", day: "numeric"
       });
       return `
         <div class="report-item" onclick="openSavedReport('${r.id}')">
@@ -54,7 +59,7 @@ async function loadReportsList() {
         </div>`;
     }).join("");
   } catch (e) {
-    list.innerHTML = '<div class="reports-empty">Could not load reports.</div>';
+    list.innerHTML = '<div class="reports-empty">Could not load.</div>';
   }
 }
 
@@ -66,10 +71,79 @@ async function openSavedReport(id) {
 
     document.getElementById("report-content").innerHTML = data.html_content;
     document.getElementById("btn-save").disabled = true;
+    document.getElementById("btn-save").textContent = "Save Report";
     setStateActive("state-report");
   } catch (e) {
     showToast("Failed to open report.");
   }
+}
+
+/* ── History Page ── */
+async function showHistory() {
+  setStateActive("state-history");
+  document.getElementById("history-search").value = "";
+  document.getElementById("history-from").value = "";
+  document.getElementById("history-to").value = "";
+
+  const grid = document.getElementById("history-grid");
+  grid.innerHTML = '<div class="history-empty">Loading…</div>';
+
+  try {
+    const res = await fetch("/reports");
+    const data = await res.json();
+    allHistoryReports = data.reports || [];
+    renderHistoryGrid(allHistoryReports);
+  } catch (e) {
+    grid.innerHTML = '<div class="history-empty">Could not load reports.</div>';
+  }
+}
+
+function renderHistoryGrid(reports) {
+  const grid = document.getElementById("history-grid");
+
+  if (reports.length === 0) {
+    grid.innerHTML = '<div class="history-empty">No reports match your filters.</div>';
+    return;
+  }
+
+  grid.innerHTML = reports.map(r => {
+    const date = new Date(r.created_at).toLocaleString(undefined, {
+      month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit"
+    });
+    return `
+      <div class="history-card" onclick="openSavedReport('${r.id}')">
+        <div class="history-card-label">${r.label || "Untitled"}</div>
+        <div class="history-card-filename">${r.filename || ""}</div>
+        <div class="history-card-date">${date}</div>
+        <div class="history-card-open">Open report →</div>
+      </div>`;
+  }).join("");
+}
+
+function filterHistory() {
+  const search = document.getElementById("history-search").value.toLowerCase().trim();
+  const from = document.getElementById("history-from").value;
+  const to = document.getElementById("history-to").value;
+
+  const filtered = allHistoryReports.filter(r => {
+    const label = (r.label || r.filename || "").toLowerCase();
+    if (search && !label.includes(search)) return false;
+
+    const created = new Date(r.created_at);
+    if (from && created < new Date(from)) return false;
+    if (to && created > new Date(to + "T23:59:59")) return false;
+
+    return true;
+  });
+
+  renderHistoryGrid(filtered);
+}
+
+function clearHistoryFilters() {
+  document.getElementById("history-search").value = "";
+  document.getElementById("history-from").value = "";
+  document.getElementById("history-to").value = "";
+  renderHistoryGrid(allHistoryReports);
 }
 
 /* ── File Upload ── */
@@ -283,7 +357,13 @@ async function sendMessage() {
 function showReport(markdown) {
   const content = document.getElementById("report-content");
   content.innerHTML = marked.parse(markdown);
+
+  if (currentSummary) {
+    renderCharts(currentSummary, content);
+  }
+
   document.getElementById("btn-save").disabled = false;
+  document.getElementById("btn-save").textContent = "Save Report";
   setStateActive("state-report");
 }
 
@@ -327,31 +407,122 @@ async function saveReport() {
   }
 }
 
-function buildStandaloneHTML(bodyHtml) {
-  const date = new Date().toLocaleString();
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>Analysis Report — ${currentFilename || "report"}</title>
-<style>
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:900px;margin:40px auto;padding:0 24px;color:#1a1a1a;line-height:1.6}
-.meta{color:#666;font-size:.85rem;margin-bottom:2rem}
-h1{font-size:1.8rem;border-bottom:2px solid #2d5a27;padding-bottom:8px}
-h2{font-size:1.15rem;color:#2d5a27;margin-top:2rem;padding-bottom:5px;border-bottom:1px solid #e4e0db}
-table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.875rem}
-th{background:#2d5a27;color:white;padding:8px 12px;text-align:left}
-td{padding:7px 12px;border-bottom:1px solid #e4e0db}
-tr:nth-child(even) td{background:#faf8f5}
-blockquote{border-left:3px solid #2d5a27;padding:6px 14px;margin:1rem 0;color:#6b6b6b;background:#eef4ed}
-@media print{body{margin:0;padding:16px}table{page-break-inside:avoid}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-</style>
-</head>
-<body>
-<div class="meta">Source: ${currentFilename || "unknown"} &nbsp;|&nbsp; Generated: ${date}</div>
-${bodyHtml}
-</body>
-</html>`;
+/* ── Charts ── */
+function renderCharts(summary, container) {
+  const charts = buildChartSpecs(summary);
+  if (charts.length === 0) return;
+
+  const section = document.createElement("div");
+  section.className = "charts-section";
+  section.innerHTML = `
+    <h2>Data Overview</h2>
+    <div class="chart-grid">
+      ${charts.map((_, i) => `
+        <div class="chart-card">
+          <div class="chart-card-title">${charts[i].title}</div>
+          <canvas id="chart-${i}"></canvas>
+        </div>`).join("")}
+    </div>`;
+
+  container.insertBefore(section, container.firstChild);
+
+  charts.forEach((spec, i) => {
+    const ctx = document.getElementById(`chart-${i}`).getContext("2d");
+    new Chart(ctx, {
+      type: spec.horizontal ? "bar" : "bar",
+      data: {
+        labels: spec.labels,
+        datasets: [{
+          data: spec.data,
+          backgroundColor: spec.color + "cc",
+          borderColor: spec.color,
+          borderWidth: 1,
+          borderRadius: 4,
+        }]
+      },
+      options: {
+        indexAxis: spec.horizontal ? "y" : "x",
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { beginAtZero: true, ticks: { font: { size: 11 } } },
+          y: { ticks: { font: { size: 11 } } }
+        },
+        responsive: true,
+        maintainAspectRatio: true,
+      }
+    });
+  });
+}
+
+function buildChartSpecs(summary) {
+  const specs = [];
+
+  // 1. Top categorical column by value count (most informative)
+  const catKeys = Object.keys(summary).filter(k => k.endsWith("_value_counts"));
+  if (catKeys.length > 0) {
+    // Pick the column with the most distinct values
+    const bestKey = catKeys.reduce((a, b) =>
+      Object.keys(summary[a]).length > Object.keys(summary[b]).length ? a : b
+    );
+    const colName = bestKey.replace("_value_counts", "");
+    const entries = Object.entries(summary[bestKey]).slice(0, 10);
+    if (entries.length > 1) {
+      specs.push({
+        title: colName + " — Top Values",
+        labels: entries.map(([k]) => String(k).slice(0, 20)),
+        data: entries.map(([, v]) => v),
+        color: "#2d5a27",
+        horizontal: true,
+      });
+    }
+
+    // Second categorical column if exists and different from first
+    const secondKey = catKeys.find(k => k !== bestKey);
+    if (secondKey) {
+      const col2 = secondKey.replace("_value_counts", "");
+      const entries2 = Object.entries(summary[secondKey]).slice(0, 10);
+      if (entries2.length > 1) {
+        specs.push({
+          title: col2 + " — Top Values",
+          labels: entries2.map(([k]) => String(k).slice(0, 20)),
+          data: entries2.map(([, v]) => v),
+          color: "#5a8c27",
+          horizontal: true,
+        });
+      }
+    }
+  }
+
+  // 2. Missing values by column (only if any nulls exist)
+  const nullEntries = Object.entries(summary.null_counts || {}).filter(([, v]) => v > 0);
+  if (nullEntries.length > 0) {
+    specs.push({
+      title: "Missing Values by Column",
+      labels: nullEntries.map(([k]) => k),
+      data: nullEntries.map(([, v]) => v),
+      color: "#c0392b",
+      horizontal: false,
+    });
+  }
+
+  // 3. Numeric column means (if multiple numeric columns)
+  const numStats = summary.numeric_stats || {};
+  const numCols = Object.keys(numStats);
+  if (numCols.length >= 2) {
+    const means = numCols.map(col => {
+      const mean = numStats[col].mean;
+      return typeof mean === "number" ? parseFloat(mean.toFixed(2)) : 0;
+    });
+    specs.push({
+      title: "Average Value by Column",
+      labels: numCols.map(c => c.slice(0, 16)),
+      data: means,
+      color: "#2980b9",
+      horizontal: false,
+    });
+  }
+
+  return specs.slice(0, 4);
 }
 
 /* ── Textarea auto-resize ── */
